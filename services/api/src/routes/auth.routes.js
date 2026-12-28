@@ -5,6 +5,7 @@ import jwt from "jsonwebtoken";
 
 import prisma from "../config/database.js";
 import authMiddleware from "../middleware/auth.middleware.js";
+import authorizeRoles from "../middleware/role.middleware.js";
 
 const router = Router();
 
@@ -186,5 +187,16 @@ router.get("/me", authMiddleware, async (req, res) => {
     });
   }
 });
-
+router.get(
+  "/admin",
+  authMiddleware,
+  authorizeRoles("ADMIN"),
+  (req, res) => {
+    res.status(200).json({
+      success: true,
+      message: "Welcome Admin! Access granted.",
+      user: req.user,
+    });
+  }
+);
 export default router;
