@@ -33,4 +33,38 @@ router.post("/jobs", async (req, res) => {
   }
 });
 
+
+router.get("/jobs/:jobId", async (req, res) => {
+  try {
+    const { jobId } = req.params;
+
+    const job = await agentQueue.getJob(jobId);
+
+    if (!job) {
+      return res.status(404).json({
+        success: false,
+        message: "Job not found",
+      });
+    }
+
+    const state = await job.getState();
+
+    res.status(200).json({
+      success: true,
+      jobId: job.id,
+      status: state,
+      prompt: job.data.prompt,
+      result: job.returnvalue?.result || null,
+      error: job.failedReason || null,
+    });
+  } catch (error) {
+    console.error("Job status error:", error);
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to fetch job status",
+    });
+  }
+});
+
 export default router;
