@@ -13,21 +13,21 @@ const agentWorker = new Worker(
   async (job) => {
     const startTime = Date.now();
 
-    console.log(`Processing job: ${job.id}`);
+    console.log(
+      `Processing job: ${job.id} | Attempt: ${job.attemptsMade + 1}/${job.opts.attempts || 1}`
+    );
+
+    const { prompt } = job.data;
 
     try {
-      const { prompt } = job.data;
-
-      // Update job status to ACTIVE
       await prisma.agentJob.update({
         where: { queueJobId: String(job.id) },
         data: {
           status: "ACTIVE",
-          startedAt: new Date(),
+          error: null,
         },
       });
 
-      // Generate response using Gemini
       const response = await ai.models.generateContent({
         model: "gemini-3.5-flash-lite",
         contents: prompt,
@@ -35,12 +35,12 @@ const agentWorker = new Worker(
 
       const duration = Date.now() - startTime;
 
-      // Save successful execution in PostgreSQL
       await prisma.agentJob.update({
         where: { queueJobId: String(job.id) },
         data: {
           status: "COMPLETED",
           result: response.text,
+          error: null,
           duration,
           completedAt: new Date(),
         },
@@ -57,21 +57,23 @@ const agentWorker = new Worker(
     } catch (error) {
       const duration = Date.now() - startTime;
 
-      console.error(`Job ${job.id} failed:`, error);
+      const maxAttempts = job.opts.attempts || 1;
+      const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
 
-      // Save failure details in PostgreSQL
+      console.error(`Job ${job.id} attempt failed:`, error.message);
+
       try {
         await prisma.agentJob.update({
           where: { queueJobId: String(job.id) },
           data: {
-            status: "FAILED",
+            status: isFinalAttempt ? "FAILED" : "PENDING",
             error: error.message,
             duration,
-            completedAt: new Date(),
+            ...(isFinalAttempt && { completedAt: new Date() }),
           },
         });
       } catch (dbError) {
-        console.error("Failed to update job in PostgreSQL:", dbError);
+        console.error("Failed to update PostgreSQL:", dbError);
       }
 
       throw error;
@@ -82,7 +84,6 @@ const agentWorker = new Worker(
   }
 );
 
-// Worker connection events
 agentWorker.on("ready", () => {
   console.log("Agent worker is ready and waiting for jobs");
 });
@@ -91,14 +92,17 @@ agentWorker.on("error", (error) => {
   console.error("Worker error:", error);
 });
 
-// Job events
 agentWorker.on("completed", (job, result) => {
   console.log(`Job ${job.id} completed`);
   console.log("Gemini response:", result.result);
 });
 
 agentWorker.on("failed", (job, error) => {
-  console.error(`Job ${job?.id} failed:`, error.message);
+  console.error(
+    `Job ${job?.id} failed. Attempts made: ${job?.attemptsMade}`,
+    error.message
+  );
 });
 
 export default agentWorker;
+

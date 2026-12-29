@@ -34,12 +34,20 @@ router.post("/jobs", authMiddleware, async (req, res) => {
     });
 
     try {
-      // Add the same ID to BullMQ
-      await agentQueue.add(
-        "run-agent",
-        { prompt: prompt.trim() },
-        { jobId: queueJobId }
-      );
+     await agentQueue.add(
+  "run-agent",
+  { prompt: prompt.trim() },
+  {
+    jobId: queueJobId,
+    attempts: 3,
+    backoff: {
+      type: "exponential",
+      delay: 5000,
+    },
+    removeOnComplete: false,
+    removeOnFail: false,
+  }
+);
     } catch (queueError) {
       await prisma.agentJob.update({
         where: { id: agentJob.id },
