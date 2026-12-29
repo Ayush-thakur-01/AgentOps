@@ -1,44 +1,84 @@
+
 import { Router } from "express";
+import { randomUUID } from "node:crypto";
 import agentQueue from "../queues/agent.queue.js";
+import prisma from "../config/database.js";
+import authMiddleware from "../middleware/auth.middleware.js";
 
 const router = Router();
 
-router.post("/jobs", async (req, res) => {
+// Create an AI job
+router.post("/jobs", authMiddleware, async (req, res) => {
+  let queueJobId;
+
   try {
     const { prompt } = req.body;
 
-    if (!prompt) {
+    if (!prompt || typeof prompt !== "string" || !prompt.trim()) {
       return res.status(400).json({
         success: false,
-        message: "Prompt is required",
+        message: "A valid prompt is required",
       });
     }
 
-    const job = await agentQueue.add("run-agent", {
-      prompt,
+    queueJobId = randomUUID();
+
+    // Save job in PostgreSQL first
+    const agentJob = await prisma.agentJob.create({
+      data: {
+        queueJobId,
+        prompt: prompt.trim(),
+        userId: req.user.id,
+        status: "PENDING",
+      },
     });
 
-    res.status(202).json({
+    try {
+      // Add the same ID to BullMQ
+      await agentQueue.add(
+        "run-agent",
+        { prompt: prompt.trim() },
+        { jobId: queueJobId }
+      );
+    } catch (queueError) {
+      await prisma.agentJob.update({
+        where: { id: agentJob.id },
+        data: {
+          status: "FAILED",
+          error: queueError.message,
+          completedAt: new Date(),
+        },
+      });
+
+      throw queueError;
+    }
+
+    return res.status(202).json({
       success: true,
       message: "Agent job added to queue",
-      jobId: job.id,
+      jobId: queueJobId,
+      databaseJobId: agentJob.id,
+      status: "PENDING",
     });
   } catch (error) {
     console.error("Queue error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
-      message: "Failed to add job",
+      message: "Failed to create agent job",
     });
   }
 });
 
-
-router.get("/jobs/:jobId", async (req, res) => {
+// Retrieve job status
+router.get("/jobs/:jobId", authMiddleware, async (req, res) => {
   try {
-    const { jobId } = req.params;
-
-    const job = await agentQueue.getJob(jobId);
+    const job = await prisma.agentJob.findFirst({
+      where: {
+        queueJobId: req.params.jobId,
+        userId: req.user.id,
+      },
+    });
 
     if (!job) {
       return res.status(404).json({
@@ -47,20 +87,21 @@ router.get("/jobs/:jobId", async (req, res) => {
       });
     }
 
-    const state = await job.getState();
-
-    res.status(200).json({
+    return res.status(200).json({
       success: true,
-      jobId: job.id,
-      status: state,
-      prompt: job.data.prompt,
-      result: job.returnvalue?.result || null,
-      error: job.failedReason || null,
+      jobId: job.queueJobId,
+      status: job.status.toLowerCase(),
+      prompt: job.prompt,
+      result: job.result,
+      error: job.error,
+      duration: job.duration,
+      createdAt: job.createdAt,
+      completedAt: job.completedAt,
     });
   } catch (error) {
     console.error("Job status error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       success: false,
       message: "Failed to fetch job status",
     });
