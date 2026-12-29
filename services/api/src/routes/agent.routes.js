@@ -116,4 +116,67 @@ router.get("/jobs/:jobId", authMiddleware, async (req, res) => {
   }
 });
 
+
+// Get all agent execution history for the logged-in user
+router.get("/jobs", authMiddleware, async (req, res) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+
+    const limit = Math.min(
+      100,
+      Math.max(1, Number(req.query.limit) || 10)
+    );
+
+    const skip = (page - 1) * limit;
+
+    const [jobs, totalJobs] = await Promise.all([
+      prisma.agentJob.findMany({
+        where: {
+          userId: req.user.id,
+        },
+        orderBy: {
+          createdAt: "desc",
+        },
+        skip,
+        take: limit,
+        select: {
+          id: true,
+          queueJobId: true,
+          prompt: true,
+          status: true,
+          duration: true,
+          error: true,
+          createdAt: true,
+          completedAt: true,
+        },
+      }),
+
+      prisma.agentJob.count({
+        where: {
+          userId: req.user.id,
+        },
+      }),
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      pagination: {
+        page,
+        limit,
+        totalJobs,
+        totalPages: Math.ceil(totalJobs / limit),
+      },
+      jobs,
+    });
+  } catch (error) {
+    console.error("Execution history error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch execution history",
+    });
+  }
+});
+
+
 export default router;
