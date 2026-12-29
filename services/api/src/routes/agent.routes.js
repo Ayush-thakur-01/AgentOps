@@ -179,4 +179,86 @@ router.get("/jobs", authMiddleware, async (req, res) => {
 });
 
 
+// Get AgentOps monitoring metrics
+router.get("/metrics", authMiddleware, async (req, res) => {
+  try {
+    const userId = req.user.id;
+
+    // Get job statistics from PostgreSQL
+    const [
+      totalJobs,
+      completedJobs,
+      failedJobs,
+      pendingJobs,
+      activeJobs,
+      averageDuration,
+    ] = await Promise.all([
+      prisma.agentJob.count({ where: { userId } }),
+
+      prisma.agentJob.count({
+        where: { userId, status: "COMPLETED" },
+      }),
+
+      prisma.agentJob.count({
+        where: { userId, status: "FAILED" },
+      }),
+
+      prisma.agentJob.count({
+        where: { userId, status: "PENDING" },
+      }),
+
+      prisma.agentJob.count({
+        where: { userId, status: "ACTIVE" },
+      }),
+
+      prisma.agentJob.aggregate({
+        where: {
+          userId,
+          status: "COMPLETED",
+          duration: { not: null },
+        },
+        _avg: { duration: true },
+      }),
+    ]);
+
+    // Get live queue statistics from Redis through BullMQ
+    const queueCounts = await agentQueue.getJobCounts(
+      "waiting",
+      "active",
+      "completed",
+      "failed",
+      "delayed"
+    );
+
+    return res.status(200).json({
+      success: true,
+
+      databaseMetrics: {
+        totalJobs,
+        completedJobs,
+        failedJobs,
+        pendingJobs,
+        activeJobs,
+        averageDuration:
+          Math.round(averageDuration._avg.duration || 0),
+      },
+
+      queueMetrics: {
+        waiting: queueCounts.waiting,
+        active: queueCounts.active,
+        completed: queueCounts.completed,
+        failed: queueCounts.failed,
+        delayed: queueCounts.delayed,
+      },
+    });
+  } catch (error) {
+    console.error("Agent metrics error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch agent metrics",
+    });
+  }
+});
+
 export default router;
