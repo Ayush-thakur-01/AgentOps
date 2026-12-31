@@ -62,7 +62,10 @@ export async function POST(request: NextRequest) {
     console.error("Login proxy error:", error);
 
     return NextResponse.json(
-      { success: false, message: "Unable to connect to authentication server" },
+      {
+        success: false,
+        message: "Unable to connect to authentication server",
+      },
       { status: 500 }
     );
   }
